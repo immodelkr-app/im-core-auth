@@ -5,7 +5,8 @@
 
 import { calculateMatchScore, isStageParticipation, PARTICIPATION_CATEGORY, type MatchProfile, type NoticeRow } from "./notices";
 
-const BASE = "https://www.ansanart.com/lay1/bbs/S1T84C86/A/15";
+// 2026-12 홈페이지 개편으로 주소 변경 (구 /lay1/bbs/S1T84C86/A/15 는 "페이지를 찾을 수 없습니다")
+const BASE = "https://www.ansanart.com/web/contents/ansanart0502.do";
 
 // 공모·모집 자체가 아닌 사후 공지(결과 발표 등)와 소액 행정 공고는 제외 (문화재단 게시판 공통)
 export const SKIP = /결과|선정|발표|합격|당선|취소|연기|변경|정정|안내문|채용|직원|견적|수의계약|평가위원|서포터즈|자원활동|모니터링단|심의 대상|본선 진출/;
@@ -20,13 +21,12 @@ export function ansanArtCategory(title: string): string {
 /** 공고사항 목록 HTML → { seq, title, date } */
 export function parseAnsanArtList(html: string): { seq: string; title: string; date: string }[] {
   const rows: { seq: string; title: string; date: string }[] = [];
-  for (const tr of html.match(/<tr>[\s\S]*?<\/tr>/g) ?? []) {
-    const seq = tr.match(/view\.do\?article_seq=(\d+)/)?.[1];
-    const a = tr.match(/<a href="view\.do\?article_seq=\d+[^"]*">([\s\S]*?)<\/a>/)?.[1];
-    const date = tr.match(/<b>작성일<\/b>\s*(\d{4}-\d{2}-\d{2})/)?.[1];
+  for (const li of html.split('<div class="num_cell">').slice(1)) {
+    const seq = li.match(/fn_goView\('(\d+)'/)?.[1];
+    const a = li.match(/class="app_title">([\s\S]*?)<\/a>/)?.[1];
+    const date = li.match(/<span>(\d{4}-\d{2}-\d{2})<\/span>/)?.[1];
     if (!seq || !a || !date) continue;
     const title = a
-      .replace(/<span class="m_cat">[\s\S]*?<\/span>/, "")
       .replace(/<[^>]+>/g, "")
       .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
       .replace(/\s+/g, " ")
@@ -48,7 +48,7 @@ export function ansanArtToRow(r: { seq: string; title: string; date: string }, p
     deadline: null, // 목록에 마감일이 없음 → 원문 확인 필요
     amount: null,
     target: null,
-    url: `${BASE}/view.do?article_seq=${r.seq}`,
+    url: `${BASE}?schM=view&id=${r.seq}`,
     match_score: calculateMatchScore(base, true, profile),
     biz_age: null,
     eligible: true,
@@ -57,12 +57,12 @@ export function ansanArtToRow(r: { seq: string; title: string; date: string }, p
 
 /** 최근 maxAgeDays 일 안에 올라온 공고만 */
 export async function fetchAnsanArt(profile: MatchProfile = {}, maxAgeDays = 60): Promise<NoticeRow[]> {
-  const res = await fetch(`${BASE}/list.do?rows=30&cpage=1`, {
+  const res = await fetch(`${BASE}?schM=list&page=1&viewCount=30`, {
     cache: "no-store",
     headers: { "User-Agent": "Mozilla/5.0 (imBrain notice collector)" },
   });
   const html = await res.text();
-  if (!res.ok || !html.includes("article_seq")) {
+  if (!res.ok || !html.includes("fn_goView(")) {
     throw new Error(`안산문화재단 응답 오류 (HTTP ${res.status})`);
   }
   const cutoff = new Date(Date.now() - maxAgeDays * 86400000).toISOString().slice(0, 10);
