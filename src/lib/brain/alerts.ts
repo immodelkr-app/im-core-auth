@@ -1,9 +1,9 @@
 // ============================================================
-// 안산 신규 공고 문자 알림 (쏠라피 SMS/LMS)
-// 아임모델 앱(supabase/functions/aligo-send)과 같은 쏠라피 계정·발신번호 사용
+// 안산 신규 공고 메일 알림 (Gmail SMTP, 앱 비밀번호)
+// 쏠라피 문자는 고정 IP가 필요해 Vercel(매번 IP 바뀜)에서 쓸 수 없어 메일로 바꿈
 // ============================================================
 
-import crypto from "node:crypto";
+import nodemailer from "nodemailer";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PARTICIPATION_CATEGORY } from "./notices";
 
@@ -11,36 +11,28 @@ import { PARTICIPATION_CATEGORY } from "./notices";
 export const ALERT_MIN_SCORE = 75;
 const MAX_LISTED = 5;
 
-function solapiAuthHeader(apiKey: string, secret: string): string {
-  const date = new Date().toISOString();
-  const salt = crypto.randomBytes(16).toString("hex");
-  const signature = crypto.createHmac("sha256", secret).update(date + salt).digest("hex");
-  return `HMAC-SHA256 apiKey=${apiKey}, date=${date}, salt=${salt}, signature=${signature}`;
-}
-
-export async function sendSms(phones: string[], text: string): Promise<void> {
-  const { SOLAPI_API_KEY, SOLAPI_SECRET_KEY, SOLAPI_SENDER } = process.env;
-  if (!SOLAPI_API_KEY || !SOLAPI_SECRET_KEY || !SOLAPI_SENDER) {
-    throw new Error("SOLAPI_API_KEY / SOLAPI_SECRET_KEY / SOLAPI_SENDER 환경 변수가 필요합니다.");
+export async function sendEmail(to: string[], text: string): Promise<void> {
+  const { GMAIL_USER, GMAIL_APP_PASSWORD } = process.env;
+  if (!GMAIL_USER || !GMAIL_APP_PASSWORD) {
+    throw new Error("GMAIL_USER / GMAIL_APP_PASSWORD 환경 변수가 필요합니다.");
   }
-  const res = await fetch("https://api.solapi.com/messages/v4/send-many", {
-    method: "POST",
-    headers: { Authorization: solapiAuthHeader(SOLAPI_API_KEY, SOLAPI_SECRET_KEY), "Content-Type": "application/json" },
-    // 90바이트 넘으면 쏠라피가 자동으로 LMS로 보냄
-    body: JSON.stringify({ messages: phones.map((to) => ({ to, from: SOLAPI_SENDER.replace(/-/g, ""), text })) }),
+  const transport = nodemailer.createTransport({
+    service: "gmail",
+    auth: { user: GMAIL_USER, pass: GMAIL_APP_PASSWORD.replace(/\s/g, "") },
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.errorCode) {
-    throw new Error(`쏠라피 발송 실패: ${data.errorMessage ?? `HTTP ${res.status}`}`);
+  try {
+    await transport.sendMail({ from: `imBrain <${GMAIL_USER}>`, to, subject: text.split("\n")[0], text });
+  } catch (e) {
+    throw new Error(`메일 발송 실패: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
-/** 받는 번호 목록 (BRAIN_ALERT_PHONES="01012345678,01098765432") */
-export function alertPhones(): string[] {
-  return (process.env.BRAIN_ALERT_PHONES ?? "")
+/** 받는 메일 목록 (BRAIN_ALERT_EMAILS="a@x.com,b@y.com", 없으면 GMAIL_USER 본인) */
+export function alertEmails(): string[] {
+  return (process.env.BRAIN_ALERT_EMAILS || process.env.GMAIL_USER || "")
     .split(",")
-    .map((p) => p.replace(/[^0-9]/g, ""))
-    .filter((p) => /^01\d{8,9}$/.test(p));
+    .map((e) => e.trim())
+    .filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
 }
 
 type AlertNotice = { id: string; title: string; org: string | null; region: string | null; category: string | null; deadline: string | null; match_score: number; url: string | null };
@@ -65,13 +57,13 @@ export function buildAlertText(notices: AlertNotice[]): string {
 }
 
 /**
- * 아직 알리지 않은 공고를 한 통의 문자로 보내고 notified_at 기록.
+ * 아직 알리지 않은 공고를 한 통의 메일로 보내고 notified_at 기록.
  * 대상: ① 안산 공고 중 매칭 ALERT_MIN_SCORE 이상  ② 지역 무관 축제·공연·패션쇼 참가 공모
  * 발송이 실패하면 기록하지 않으므로 다음 실행 때 다시 시도됨.
  */
 export async function sendAnsanAlerts(supabase: SupabaseClient): Promise<{ sent: number; skipped?: string }> {
-  const phones = alertPhones();
-  if (phones.length === 0) return { sent: 0, skipped: "BRAIN_ALERT_PHONES 미설정" };
+  const emails = alertEmails();
+  if (emails.length === 0) return { sent: 0, skipped: "BRAIN_ALERT_EMAILS / GMAIL_USER 미설정" };
 
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
   const { data, error } = await supabase
@@ -85,7 +77,7 @@ export async function sendAnsanAlerts(supabase: SupabaseClient): Promise<{ sent:
   if (error) throw new Error(`알림 대상 조회 실패: ${error.message}`);
   if (!data || data.length === 0) return { sent: 0 };
 
-  await sendSms(phones, buildAlertText(data));
+  await sendEmail(emails, buildAlertText(data));
 
   const { error: markError } = await supabase
     .from("brain_notices")

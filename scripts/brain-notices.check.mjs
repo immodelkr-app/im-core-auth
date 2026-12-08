@@ -45,7 +45,7 @@ if (process.env.KSTARTUP_API_KEY) {
 
 // ── 안산문화재단 + 문자 알림 ──
 const { parseAnsanArtList, ansanArtToRow, fetchAnsanArt } = await import("../src/lib/brain/ansanart.ts");
-const { buildAlertText, alertPhones } = await import("../src/lib/brain/alerts.ts");
+const { buildAlertText, alertEmails } = await import("../src/lib/brain/alerts.ts");
 const listHtml = `<tr><td><a href="view.do?article_seq=605&amp;cpage=1"><span class="m_cat">[공고] </span>
   2027 안산 예술인 창작지원 공모 &amp; 모집</a><ul><li><b>작성일</b>2026-11-12</li></ul></td></tr>
   <tr><td><a href="view.do?article_seq=604&amp;cpage=1"><span class="m_cat">[공고] </span>안산리서치 공모 최종 선정결과 발표</a><ul><li><b>작성일</b>2026-11-11</li></ul></td></tr>`;
@@ -58,8 +58,8 @@ assert.equal(aRow.region, "안산");
 assert.ok(aRow.url.endsWith("article_seq=605"));
 const sms = buildAlertText(Array.from({ length: 7 }, (_, i) => ({ id: String(i), title: `공고${i}`, org: "안산문화재단", deadline: null, match_score: 80, url: "https://x" })));
 assert.ok(sms.includes("새 공고 7건") && sms.includes("외 2건"));
-process.env.BRAIN_ALERT_PHONES = "010-1234-5678, 02-123-4567,01098765432";
-assert.deepEqual(alertPhones(), ["01012345678", "01098765432"]);
+process.env.BRAIN_ALERT_EMAILS = "a@x.com, not-an-email ,b@y.co.kr";
+assert.deepEqual(alertEmails(), ["a@x.com", "b@y.co.kr"]);
 console.log("ansanart/alert OK");
 
 if (process.env.LIVE) {
